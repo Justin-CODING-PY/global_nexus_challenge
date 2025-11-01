@@ -1,0 +1,21 @@
+iata,name,city,country,latitude,longitude,type,traffic_pax
+LHR,Heathrow Airport,London,United Kingdom,51.4700,-0.4543,major_airport,80100000
+CDG,Charles de Gaulle Airport,Paris,France,49.0097,2.5479,major_airport,76150000
+FRA,Frankfurt Airport,Frankfurt,Germany,50.0379,8.5622,major_airport,70560000
+AMS,Amsterdam Airport Schiphol,Amsterdam,Netherlands,52.3105,4.7683,major_airport,71710000
+JFK,John F. Kennedy International Airport,New York,United States,40.6413,-73.7781,major_airport,62550000
+GLA,Glasgow Airport,Glasgow,United Kingdom,55.8719,-4.4331,major_airport,9700000
+BRS,Bristol Airport,Bristol,United Kingdom,51.3837,-2.7191,major_airport,8900000
+DUB,Dublin Airport,Dublin,Ireland,53.4264,-6.2499,major_airport,32900000
+BCN,Barcelona–El Prat Airport,Barcelona,Spain,41.2974,2.0833,major_airport,52690000
+MUC,Munich Airport,Munich,Germany,48.3538,11.7861,major_airport,47900000
+ZRH,Zurich Airport,Zurich,Switzerland,47.4647,8.5492,major_airport,31110000
+CPH,Copenhagen Airport,Copenhagen,Denmark,55.6180,12.6560,major_airport,30250000
+OSL,Oslo Airport, Gardermoen,Oslo,Norway,60.1976,11.1004,major_airport,28590000
+ARN,Stockholm Arlanda Airport,Stockholm,Sweden,59.6519,17.9186,major_airport,26850000
+HEL,Helsinki-Vantaa Airport,Helsinki,Finland,60.3172,24.9633,major_airport,21860000
+MAD,Madrid–Barajas Airport,Madrid,Spain,40.4983,-3.5676,major_airport,61730000
+LIS,Lisbon Airport,Lisbon,Portugal,38.7742,-9.1342,major_airport,31170000
+FCO,Leonardo da Vinci–Fiumicino Airport,Rome,Italy,41.8003,12.2388,major_i_airport,43530000
+ATH,Athens International Airport,Athens,Greece,37.9364,23.9444,major_airport,25570000
+VIE,Vienna International Airport,Vienna,Austria,48.1103,16.5697,major_airport,31660000

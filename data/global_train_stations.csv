@@ -1,0 +1,9 @@
+uic,name,city,country,latitude,longitude,is_main_station,routes_count
+8727100,London St Pancras Int'l,London,United Kingdom,51.5308,-0.1257,True,50
+8000261,München Hbf,Munich,Germany,48.1402,11.5583,True,120
+8011160,Berlin Hbf,Berlin,Germany,52.5251,13.3694,True,150
+8700016,Paris Gare du Nord,Paris,France,48.8809,2.3553,True,130
+7000001,Frankfurt (Main) Hbf,Frankfurt,Germany,50.1069,8.6625,True,140
+8722192,Bruxelles-Midi,Brussels,Belgium,50.8353,4.3353,True,100
+8400001,Amsterdam Centraal,Amsterdam,Netherlands,52.3791,4.9003,True,95
+

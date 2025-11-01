@@ -1,0 +1,9 @@
+id,name,city,country,latitude,longitude,label,true_type,routes_count
+1,Port of Dover,Dover,United Kingdom,51.1244,1.3187,passenger,passenger,10
+2,Port of Calais,Calais,France,50.9634,1.8608,passenger,passenger,10
+3,Dublin Port,Dublin,Ireland,53.3469,-6.1954,passenger,passenger,8
+4,Port of Rotterdam,Rotterdam,Netherlands,51.9059,4.2750,passenger,cargo,12
+5,Port of Zeebrugge,Bruges,Belgium,51.3421,3.2062,passenger,cargo,5
+6,Port of Hamburg,Hamburg,Germany,53.5414,9.9700,passenger,cargo,7
+7A,Port of Holyhead,Holyhead,United Kingdom,53.3080,-4.6300,passenger,passenger,6
+
