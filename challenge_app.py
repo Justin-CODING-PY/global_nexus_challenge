@@ -345,7 +345,6 @@ def get_best_travel_mode(attendee_hub, dest_hub, routes_df, travel_date):
 
 
 # --- "SMART" ARCHITECTURE ---
-# --- NEW: `attendee_hubs_df` is now an argument ---
 def run_slow_analysis(attendee_hubs_df, all_hubs, all_routes, analysis_sample_size, travel_date):
     """
     This is the SLOW part. It runs once when the button is pressed.
@@ -405,6 +404,7 @@ def run_slow_analysis(attendee_hubs_df, all_hubs, all_routes, analysis_sample_si
         
         if (i+1) % 25 == 0: 
             progress = (i + 1) / total_hubs
+            # --- NEW: Updated progress text ---
             progress_text = f"Analyzing {total_hubs} relevant hubs... ({i+1}/{total_hubs})"
             progress_bar.progress(progress, text=progress_text)
 
@@ -521,8 +521,9 @@ def generate_ai_prompt(winner, top_5_hubs, attendee_list, weights):
         for name, pct in weights.items() if pct > 0
     ])
 
+    # --- NEW: Re-themed to Meetly Plus ---
     prompt = f"""
-    You are a professional travel analyst for "Nexus Core". Your task is to write a concise, one-paragraph executive summary
+    You are a professional travel analyst for "Meetly Plus". Your task is to write a concise, one-paragraph executive summary
     for a meeting plan.
     
     Here is the data:
@@ -577,10 +578,10 @@ def call_gemini_api(prompt):
 # === FRONTEND: STREAMLIT UI
 # ===------------------------------------------------------------------===
 
-# --- NEW: Re-themed to Nexus Core ---
+# --- NEW: Re-themed to Meetly Plus ---
 st.set_page_config(
-    page_title="Nexus Core",
-    page_icon="⚡",
+    page_title="Meetly Plus",
+    page_icon="✨",
     layout="wide",
 )
 
@@ -612,8 +613,8 @@ if ALL_HUBS is None or ALL_ROUTES is None or ALL_HUBS.empty:
 else:
     # --- UI LAYOUT ---
     
-    # --- NEW: Re-themed to Nexus Core ---
-    st.header("⚡ Nexus Core")
+    # --- NEW: Re-themed to Meetly Plus ---
+    st.header("✨ Meetly Plus")
     st.markdown("AI-Powered Optimal Meeting Point Calculator")
     error_placeholder = st.empty()
 
@@ -837,3 +838,4 @@ else:
 
     elif not analyze_button:
         st.info("Enter attendee locations in the sidebar, then click 'Find Best Location' to begin.")
+
