@@ -8,7 +8,7 @@ import time
 import re
 import requests 
 import json     
-from datetime import datetime, date # --- FIX: Import 'date' ---
+from datetime import datetime, date 
 
 # === CORE LOGIC: DATA CLEANING (The "Anti-MITM" Shield)
 # ===------------------------------------------------------------------===
@@ -260,7 +260,6 @@ HOLIDAY_SURCHARGE_USD = 150
 def is_holiday(travel_date):
     """Checks if a date falls within any holiday range."""
     for start, end in HOLIDAY_RANGES:
-        # --- FIX: Compare date objects, not datetime ---
         start_date = date(travel_date.year, start[1], start[0])
         end_date = date(travel_date.year, end[1], end[0])
         
@@ -357,17 +356,14 @@ def run_slow_analysis(attendee_hubs_df, all_hubs, all_routes, analysis_sample_si
     potential_hubs = all_hubs.copy()
     
     # --- NEW: "Smart Sampling" (Geographic Centroid Filtering) ---
-    # 1. Calculate the geographic center of the group
     centroid_lat = attendee_hubs_df['lat'].mean()
     centroid_lon = attendee_hubs_df['lon'].mean()
     
-    # 2. Calculate distance from centroid for *all* hubs
     potential_hubs['dist_from_centroid'] = potential_hubs.apply(
         lambda row: haversine(centroid_lat, centroid_lon, row['lat'], row['lon']), 
         axis=1
     )
     
-    # 3. Filter to the N closest hubs (this is the smart sample)
     if len(potential_hubs) > analysis_sample_size:
         potential_hubs = potential_hubs.sort_values(by='dist_from_centroid').head(analysis_sample_size)
     # --- End of Smart Sampling ---
@@ -404,7 +400,6 @@ def run_slow_analysis(attendee_hubs_df, all_hubs, all_routes, analysis_sample_si
         
         if (i+1) % 25 == 0: 
             progress = (i + 1) / total_hubs
-            # --- NEW: Updated progress text ---
             progress_text = f"Analyzing {total_hubs} relevant hubs... ({i+1}/{total_hubs})"
             progress_bar.progress(progress, text=progress_text)
 
@@ -521,9 +516,9 @@ def generate_ai_prompt(winner, top_5_hubs, attendee_list, weights):
         for name, pct in weights.items() if pct > 0
     ])
 
-    # --- NEW: Re-themed to Meetly Plus ---
+    # --- NEW: Re-themed to Nexus Core ---
     prompt = f"""
-    You are a professional travel analyst for "Meetly Plus". Your task is to write a concise, one-paragraph executive summary
+    You are a professional travel analyst for "Nexus Core". Your task is to write a concise, one-paragraph executive summary
     for a meeting plan.
     
     Here is the data:
@@ -578,12 +573,121 @@ def call_gemini_api(prompt):
 # === FRONTEND: STREAMLIT UI
 # ===------------------------------------------------------------------===
 
-# --- NEW: Re-themed to Meetly Plus ---
+# --- NEW: Re-themed to Nexus Core ---
 st.set_page_config(
-    page_title="Meetly Plus",
-    page_icon="✨",
+    page_title="Nexus Core",
+    page_icon="⚡",
     layout="wide",
 )
+
+# --- NEW: Custom Dark/Purple Theme CSS ---
+st.markdown("""
+<style>
+/* Base app styling */
+[data-testid="stAppViewContainer"] {
+    background-color: #111119;
+}
+[data-testid="stHeader"] {
+    background-color: #111119;
+}
+[data-testid="stSidebar"] {
+    background-color: #1a1a24;
+    border-right: 1px solid #333340;
+}
+/* Text */
+h1, h2, h3, h4, h5, h6, .st-emotion-cache-10trblm {
+    color: #FFFFFF;
+}
+p, [data-testid="stMarkdown"] {
+    color: #D3D3D7;
+}
+/* Main button pulse animation */
+@keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(159, 80, 255, 0.7); }
+    70% { box-shadow: 0 0 0 10px rgba(159, 80, 255, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(159, 80, 255, 0); }
+}
+/* Main button styling */
+[data-testid="stButton"] button[kind="primary"] {
+    background-color: #9F50FF;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    font-weight: bold;
+    transition: all 0.3s ease;
+    animation: pulse 2s infinite; /* --- NEW: Add pulse animation --- */
+}
+[data-testid="stButton"] button[kind="primary"]:hover {
+    background-color: #AF70FF;
+    box-shadow: 0 0 15px rgba(159, 80, 255, 0.5);
+}
+[data-testid="stButton"] button[kind="primary"]:focus {
+    background-color: #AF70FF;
+    box-shadow: 0 0 15px rgba(159, 80, 255, 0.5);
+}
+/* Secondary button styling */
+[data-testid="stButton"] button[kind="secondary"] {
+    background-color: transparent;
+    color: #9F50FF;
+    border: 1px solid #9F50FF;
+    border-radius: 8px;
+}
+[data-testid="stButton"] button[kind="secondary"]:hover {
+    background-color: rgba(159, 80, 255, 0.1);
+    color: #AF70FF;
+    border-color: #AF70FF;
+}
+/* Make sliders purple */
+[data-testid="stSlider"] [data-testid="stTickBar"] {
+    background: #9F50FF;
+}
+[data-testid="stSlider"] [role="slider"] {
+    background-color: #9F50FF;
+}
+/* Expander styling */
+[data-testid="stExpander"] {
+    background-color: #1a1a24;
+    border: 1px solid #333340;
+    border-radius: 8px;
+}
+[data-testid="stExpander"] summary {
+    font-size: 1.1em;
+    font-weight: bold;
+    color: #FFFFFF;
+}
+/* Info box (AI summary) */
+[data-testid="stInfo"] {
+    background-color: #1a1a24;
+    border: 1px solid #9F50FF;
+    border-radius: 8px;
+    color: #D3D3D7;
+}
+/* Metric card fade-in animation */
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+[data-testid="stMetric"] {
+    background-color: #1a1a24;
+    border: 1px solid #333340;
+    border-radius: 8px;
+    padding: 15px;
+    animation: fadeIn 0.5s ease-out;
+}
+[data-testid="stMetric"] label {
+    color: #D3D3D7;
+}
+[data-testid="stMetric"] [data-testid="stMetricValue"] {
+    color: #FFFFFF;
+    font-size: 2.2em;
+}
+/* Header fade-in animation */
+[data-testid="stAppViewContainer"] > section > div:first-child > div:first-child > div:first-child > h1 {
+    animation: fadeIn 0.5s ease-out;
+}
+</style>
+""", unsafe_allow_html=True)
+
 
 # --- Initialize session state ---
 if 'raw_results' not in st.session_state:
@@ -613,9 +717,9 @@ if ALL_HUBS is None or ALL_ROUTES is None or ALL_HUBS.empty:
 else:
     # --- UI LAYOUT ---
     
-    # --- NEW: Re-themed to Meetly Plus ---
-    st.header("✨ Meetly Plus")
-    st.markdown("AI-Powered Optimal Meeting Point Calculator")
+    # --- NEW: Re-themed to Nexus Core ---
+    st.header("⚡ Nexus Core")
+    st.markdown("AI-Powered Meeting Point Optimization")
     error_placeholder = st.empty()
 
     with st.expander("Analysis Options & Weights"):
@@ -657,7 +761,6 @@ else:
             max_value=max_hubs, 
             value=default_sample_size, 
             step=250,
-            # --- NEW: Updated help text for smart sampling ---
             help=f"Select how many of the *closest* {max_hubs:,} total hubs to analyze. More hubs = more accurate but slower."
         )
         
@@ -706,7 +809,6 @@ else:
             error_placeholder.warning("Please enter at least two valid attendee locations.")
             st.session_state.raw_results = None
         else:
-            # --- NEW: "Green box" feedback ---
             error_placeholder.success(f"Found {len(valid_attendees)} valid hubs: {', '.join(valid_attendees)}. Starting analysis...")
             
             if len(set(valid_attendees)) == 1:
@@ -726,7 +828,6 @@ else:
                 # 2. Run the SLOW analysis
                 st.toast(f"Analyzing {analysis_sample_size} hubs for {len(valid_attendees)} attendees...")
                 
-                # --- NEW: Pass attendee_hubs_df to slow analysis ---
                 attendee_hubs_df = ALL_HUBS[ALL_HUBS['id'].isin(valid_attendees)]
                 
                 raw_results_df = run_slow_analysis(
