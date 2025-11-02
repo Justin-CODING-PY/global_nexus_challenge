@@ -5,41 +5,37 @@ import folium
 from streamlit_folium import st_folium
 import os
 import time
+import re
+import requests 
+import json     
+from datetime import datetime, date # --- FIX: Import 'date' ---
 
 # === CORE LOGIC: DATA CLEANING (The "Anti-MITM" Shield)
-# === This is all the "core_logic.py" code.
 # ===------------------------------------------------------------------===
 
 @st.cache_data
-def run_cleaning_pipeline(data_path):
+def run_cleaning_pipeline_v2(data_path):
     """
     Main function to load, clean, and merge all data sources.
     This is the "anti-MITM" shield.
+    v2: Renamed to bust cache.
     """
     
-    # --- DEFINE COLUMN NAMES FOR FULL 14-COLUMN AIRPORT FILE ---
-    # This is the most critical fix for the "JFK stuff"
     AIRPORT_COLUMN_NAMES = [
         'id', 'name', 'city', 'country', 'iata', 'icao', 'lat', 'lon',
         'altitude', 'timezone', 'dst', 'tz', 'type', 'source'
     ]
-    
-    # --- DEFINE COLUMN NAMES FOR FULL 9-COLUMN ROUTE FILE ---
     ROUTE_COLUMN_NAMES = [
         "airline", "airline_id", "src_iata", "src_id", "dst_iata", "dst_id", 
         "codeshare", "stops", "equipment"
     ]
     
-    # 1. Load Ground Truth Data (Our trusted source)
+    # 1. Load Ground Truth Data
     try:
         truth_airports = pd.read_csv(
             os.path.join(data_path, "openflights_airports.csv"),
-            header=None,
-            names=AIRPORT_COLUMN_NAMES, # Use 14-col spec
-            na_values=["\\N"],
-            quotechar='"',
+            header=None, names=AIRPORT_COLUMN_NAMES, na_values=["\\N"], quotechar='"',
         )
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         truth_airports['iata'] = truth_airports['iata'].astype(str).str.strip().str.upper()
     except FileNotFoundError:
         raise FileNotFoundError(f"FATAL ERROR: `openflights_airports.csv` not found in `data` folder.")
@@ -49,14 +45,11 @@ def run_cleaning_pipeline(data_path):
     try:
         truth_routes = pd.read_csv(
             os.path.join(data_path, "openflights_routes.csv"),
-            header=None,
-            names=ROUTE_COLUMN_NAMES, # Use 9-col spec
-            na_values=["\\N"],
-            quotechar='"',
+            header=None, names=ROUTE_COLUMN_NAMES, na_values=["\\N"], quotechar='"',
         )
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         truth_routes['src_iata'] = truth_routes['src_iata'].astype(str).str.strip().str.upper()
         truth_routes['dst_iata'] = truth_routes['dst_iata'].astype(str).str.strip().str.upper()
+        truth_routes['stops'] = pd.to_numeric(truth_routes['stops'], errors='coerce').fillna(0).astype(int)
     except FileNotFoundError:
         raise FileNotFoundError(f"FATAL ERROR: `openflights_routes.csv` not found in `data` folder.")
     except Exception as e:
@@ -64,10 +57,8 @@ def run_cleaning_pipeline(data_path):
 
     try:
         truth_train = pd.read_csv(os.path.join(data_path, "global_train_stations.csv"))
-        # --- FIX: Standardize column names ---
         if 'latitude' in truth_train.columns and 'lat' not in truth_train.columns:
             truth_train = truth_train.rename(columns={'latitude': 'lat', 'longitude': 'lon'})
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         if 'uic' in truth_train.columns:
             truth_train['uic'] = truth_train['uic'].astype(str).str.strip().str.upper()
     except FileNotFoundError:
@@ -75,17 +66,11 @@ def run_cleaning_pipeline(data_path):
 
     # 2. Load Corrupted Challenge Data
     try:
-        # --- FIX: Assume "corrupt" file is ALSO the 14-column version ---
         corrupt_airports = pd.read_csv(
             os.path.join(data_path, "airports.dat"),
-            header=None,
-            names=AIRPORT_COLUMN_NAMES, # USE THE 14-COL SPEC
-            keep_default_na=False,
-            na_values=["\\N", ""],
-            on_bad_lines='skip',
-            quotechar='"',
+            header=None, names=AIRPORT_COLUMN_NAMES, keep_default_na=False,
+            na_values=["\\N", ""], on_bad_lines='skip', quotechar='"',
         )
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         corrupt_airports['iata'] = corrupt_airports['iata'].astype(str).str.strip().str.upper()
     except pd.errors.EmptyDataError:
         print("WARNING: `airports.dat` is empty. Proceeding with ground truth data only.")
@@ -94,17 +79,13 @@ def run_cleaning_pipeline(data_path):
         raise FileNotFoundError(f"FATAL ERROR: A challenge data file is missing: {e.filename}")
 
     try:
-        # --- FIX: Assume "corrupt" file is ALSO the 9-column version ---
         corrupt_routes = pd.read_csv(
             os.path.join(data_path, "routes.dat"),
-            header=None,
-            names=ROUTE_COLUMN_NAMES, # USE THE 9-COL SPEC
-            on_bad_lines='skip',
-            quotechar='"',
+            header=None, names=ROUTE_COLUMN_NAMES, on_bad_lines='skip', quotechar='"',
         )
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         corrupt_routes['src_iata'] = corrupt_routes['src_iata'].astype(str).str.strip().str.upper()
         corrupt_routes['dst_iata'] = corrupt_routes['dst_iata'].astype(str).str.strip().str.upper()
+        corrupt_routes['stops'] = pd.to_numeric(corrupt_routes['stops'], errors='coerce').fillna(0).astype(int)
     except pd.errors.EmptyDataError:
         print("WARNING: `routes.dat` is empty. Proceeding with ground truth data only.")
         corrupt_routes = pd.DataFrame(columns=ROUTE_COLUMN_NAMES)
@@ -113,14 +94,10 @@ def run_cleaning_pipeline(data_path):
 
     try:
         corrupt_train = pd.read_csv(
-            os.path.join(data_path, "train_stations.csv"),
-            on_bad_lines='skip',
-            quotechar='"',
+            os.path.join(data_path, "train_stations.csv"), on_bad_lines='skip', quotechar='"',
         )
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         if 'uic' in corrupt_train.columns:
             corrupt_train['uic'] = corrupt_train['uic'].astype(str).str.strip().str.upper()
-            
     except pd.errors.EmptyDataError:
         print("WARNING: `train_stations.csv` is empty. Proceeding with ground truth data only.")
         corrupt_train = pd.DataFrame(columns=["uic", "name", "city", "country", "latitude", "longitude", "routes_count"])
@@ -129,11 +106,8 @@ def run_cleaning_pipeline(data_path):
         
     try:
         corrupt_ferries = pd.read_csv(
-            os.path.join(data_path, "ferry_ports.csv"),
-            on_bad_lines='skip',
-            quotechar='"',
+            os.path.join(data_path, "ferry_ports.csv"), on_bad_lines='skip', quotechar='"',
         )
-        # --- FIX: STRIP WHITESPACE & FORCE UPPERCASE ---
         if 'id' in corrupt_ferries.columns:
             corrupt_ferries['id'] = corrupt_ferries['id'].astype(str).str.strip().str.upper()
     except pd.errors.EmptyDataError:
@@ -141,467 +115,484 @@ def run_cleaning_pipeline(data_path):
         corrupt_ferries = pd.DataFrame(columns=["id", "name", "city", "country", "latitude", "longitude", "routes_count", "type", "true_type"])
     except FileNotFoundError as e:
         raise FileNotFoundError(f"FATAL ERROR: A challenge data file is missing: {e.filename}")
-
+        
     # 3. Run Cleaning Functions
     clean_airports = clean_airport_data(corrupt_airports, truth_airports)
     clean_routes = clean_route_data(corrupt_routes, truth_routes)
     clean_train = clean_train_data(corrupt_train, truth_train)
     clean_ferries = clean_ferry_data(corrupt_ferries)
+    
+    src_counts = clean_routes['src_iata'].value_counts()
+    dst_counts = clean_routes['dst_iata'].value_counts()
+    route_counts = src_counts.add(dst_counts, fill_value=0).to_dict()
 
     # 4. Combine into single 'hubs_df'
     airports_df = clean_airports[['iata', 'name', 'city', 'country', 'lat', 'lon']].copy()
     airports_df.rename(columns={'iata': 'id'}, inplace=True)
     airports_df['type'] = 'Airport'
+    airports_df['route_count'] = airports_df['id'].map(route_counts).fillna(0)
 
     train_df = clean_train[['uic', 'name', 'city', 'country', 'lat', 'lon']].copy()
     train_df.rename(columns={'uic': 'id'}, inplace=True)
     train_df['type'] = 'Train Station'
+    train_df['route_count'] = 0 
     
     ferry_df = clean_ferries[['id', 'name', 'city', 'country', 'lat', 'lon']].copy()
+    ferry_df.rename(columns={'uic': 'id'}, inplace=True)
     ferry_df['type'] = 'Ferry Port'
+    ferry_df['route_count'] = 0 
 
     all_hubs = pd.concat([airports_df, train_df, ferry_df], ignore_index=True)
     
-    # Final cleanup of hub IDs
-    all_hubs['id'] = all_hubs['id'].astype(str).str.strip().str.upper() # Final robust clean
-    all_hubs = all_hubs.dropna(subset=['id', 'lat', 'lon'])
+    all_hubs['lat'] = pd.to_numeric(all_hubs['lat'], errors='coerce')
+    all_hubs['lon'] = pd.to_numeric(all_hubs['lon'], errors='coerce')
+    
+    all_hubs['id'] = all_hubs['id'].astype(str).str.strip().str.upper()
+    all_hubs = all_hubs.dropna(subset=['id', 'lat', 'lon']) 
     all_hubs = all_hubs[all_hubs['id'] != '']
     all_hubs = all_hubs[all_hubs['id'] != 'NAN']
     all_hubs = all_hubs[all_hubs['id'] != 'NONE']
     all_hubs = all_hubs.drop_duplicates(subset=['id', 'name'])
     
-    # --- DEBUGGING STEP ---
-    # print("--- DEBUG: Top 20 Cleaned Hub IDs ---")
-    # print(all_hubs[all_hubs['type'] == 'Airport']['id'].unique()[:20])
-    # print("-------------------------------------")
-    
     print(f"Data ready! {len(all_hubs)} hubs loaded.")
     return all_hubs, clean_routes
 
 def clean_airport_data(corrupt, truth):
-    """
-    Cleans the corrupted airport data by cross-referencing with the ground truth.
-    (Now that both files are loaded with 14-cols, this is simpler)
-    """
-    # 1. Standardize truth data
     truth.rename(columns={'lat': 'true_lat', 'lon': 'true_lon', 'iata': 'true_iata'}, inplace=True)
     truth = truth[['name', 'city', 'country', 'true_iata', 'true_lat', 'true_lon']].drop_duplicates()
-
-    # 2a. Fix obviously wrong coordinates in corrupt data
     corrupt.loc[(corrupt['lat'] == 0) & (corrupt['lon'] == 0), ['lat', 'lon']] = np.nan
-    
-    # 2b. Use truth data to fill missing coordinates
     corrupt_merged = corrupt.merge(
         truth[['true_iata', 'true_lat', 'true_lon']], 
-        left_on='iata', 
-        right_on='true_iata', 
-        how='left'
+        left_on='iata', right_on='true_iata', how='left'
     )
-    
     corrupt_merged['lat'] = corrupt_merged['lat'].fillna(corrupt_merged['true_lat'])
     corrupt_merged['lon'] = corrupt_merged['lon'].fillna(corrupt_merged['true_lon'])
-    
     corrupt_merged = corrupt_merged.drop(columns=['true_iata', 'true_lat', 'true_lon'])
-    
-    # 3. Add airports from truth that are NOT in corrupt data
     truth_missing = truth[~truth['true_iata'].isin(corrupt_merged['iata'])]
-    truth_missing.rename(columns={
-        'true_iata': 'iata', 
-        'true_lat': 'lat', 
-        'true_lon': 'lon'
-    }, inplace=True)
-    
-    # 4. Combine corrupt (now fixed) and missing truth
+    truth_missing.rename(columns={'true_iata': 'iata', 'true_lat': 'lat', 'true_lon': 'lon'}, inplace=True)
     final_airports = pd.concat([corrupt_merged, truth_missing], ignore_index=True)
-    
-    # 5. Final cleanup
     final_airports = final_airports.dropna(subset=['iata', 'lat', 'lon'])
     final_airports = final_airports[final_airports['iata'] != '']
     final_airports = final_airports.drop_duplicates(subset=['iata'])
-    
     return final_airports
 
 def clean_route_data(corrupt, truth):
-    """
-    Cleans the route data.
-    """
     clean_routes = truth.dropna(subset=['src_iata', 'dst_iata'])
-    clean_routes = clean_routes[
-        (clean_routes['src_iata'] != '') & (clean_routes['dst_iata'] != '')
-    ]
-    
+    clean_routes = clean_routes[(clean_routes['src_iata'] != '') & (clean_routes['dst_iata'] != '')]
     corrupt_clean = corrupt.dropna(subset=['src_iata', 'dst_iata'])
-    corrupt_clean = corrupt_clean[
-        (corrupt_clean['src_iata'] != '') & (corrupt_clean['dst_iata'] != '')
-    ]
-    
-    # --- FIX FOR FUTUREWARNING ---
+    corrupt_clean = corrupt_clean[(corrupt_clean['src_iata'] != '') & (corrupt_clean['dst_iata'] != '')]
     if not corrupt_clean.empty:
         combined_routes = pd.concat([clean_routes, corrupt_clean], ignore_index=True)
     else:
         combined_routes = clean_routes.copy()
-        
     combined_routes = combined_routes.drop_duplicates(subset=['src_iata', 'dst_iata', 'airline'])
-    
     return combined_routes
 
 def clean_train_data(corrupt, truth):
-    """
-    Cleans train station data.
-    """
-    
-    # --- FIX: Standardize column names ---
     if 'latitude' in corrupt.columns and 'lat' not in corrupt.columns:
         corrupt = corrupt.rename(columns={'latitude': 'lat', 'longitude': 'lon'})
-
-    # --- FIX: Handle case where one file is missing 'uic' ---
     if 'uic' not in corrupt.columns:
-        print("Corrupt train file missing 'uic' column, using truth only.")
-        if 'lat' not in truth.columns: 
-            return pd.DataFrame(columns=['uic', 'name', 'city', 'country', 'lat', 'lon'])
+        if 'lat' not in truth.columns: return pd.DataFrame(columns=['uic', 'name', 'city', 'country', 'lat', 'lon'])
         return truth.dropna(subset=['uic', 'lat', 'lon'])
-        
     if 'uic' not in truth.columns:
-        print("Truth train file missing 'uic' column, using corrupt only.")
-        if 'lat' not in corrupt.columns:
-            return pd.DataFrame(columns=['uic', 'name', 'city', 'country', 'lat', 'lon'])
+        if 'lat' not in corrupt.columns: return pd.DataFrame(columns=['uic', 'name', 'city', 'country', 'lat', 'lon'])
         return corrupt.dropna(subset=['uic', 'lat', 'lon'])
-
-    # --- FIX FOR FUTUREWARNING ---
     if not corrupt.empty:
         combined = pd.concat([truth, corrupt], ignore_index=True)
     else:
         combined = truth.copy()
-        
     combined['uic'] = combined['uic'].astype(str)
     combined = combined.drop_duplicates(subset=['uic'])
     combined = combined.dropna(subset=['uic', 'lat', 'lon', 'name'])
-    
     return combined
 
 def clean_ferry_data(corrupt):
-    """
-    Filters out mislabeled 'cargo' ports.
-    """
     if 'true_type' not in corrupt.columns:
         if corrupt.empty:
              return pd.DataFrame(columns=["id", "name", "city", "country", "latitude", "longitude", "routes_count", "type", "true_type"])
-        print("WARNING: `ferry_ports.csv` is missing the `true_type` column for the challenge. Assuming all are passengers.")
         corrupt['true_type'] = 'passenger'
-    
     clean = corrupt[corrupt['true_type'] == 'passenger'].copy()
-    
-    # --- FIX: Standardize column names ---
     clean.rename(columns={'latitude': 'lat', 'longitude': 'lon'}, inplace=True)
     clean = clean.dropna(subset=['id', 'lat', 'lon', 'name'])
-    
     return clean
 
 # === CORE LOGIC: ROUTING "AI"
-# === This is the "Travel Agent AI" logic.
 # ===------------------------------------------------------------------===
 
-# Haversine distance calculation
 def haversine(lat1, lon1, lat2, lon2):
-    R = 6371  # Earth radius in kilometers
-    
+    R = 6371
     lat1, lon1, lat2, lon2 = map(np.radians, [lat1, lon1, lat2, lon2])
-    
     dlon = lon2 - lon1
     dlat = lat2 - lat1
-    
     a = np.sin(dlat/2)**2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon/2)**2
     c = 2 * np.arcsin(np.sqrt(a))
-    
     distance = R * c
     return distance
 
-# --- Constants for AI Model ---
-CO2_PKM = {
-    'Flight': 0.146,
-    'Train': 0.035,
-    'Ferry': 0.120,
-    'Drive': 0.171,
-}
-AVG_SPEED = {
-    'Flight': 700,
-    'Train': 150,
-    'Ferry': 40,
-    'Drive': 80,
-}
-COST_PKM = {
-    'Flight': 0.12,
-    'Train': 0.15,
-    'Ferry': 0.10,
-    'Drive': 0.20,
-}
-TRANSFER_TIME = {
-    'Airport': 120,
-    'Train Station': 30,
-    'Ferry Port': 60,
-}
+# --- "SMART" MODEL CONSTANTS ---
+CO2_PKM = {'Flight': 0.146, 'Train': 0.035, 'Ferry': 0.120, 'Drive': 0.171}
+TRANSFER_TIME = {'Airport': 120, 'Train Station': 30, 'Ferry Port': 60}
+COST_BASE = {'Flight': 100, 'Train': 40, 'Ferry': 30, 'Drive': 5}
+COST_VAR_PKM = {'Flight': 0.08, 'Train': 0.12, 'Ferry': 0.08, 'Drive': 0.18}
+TIME_FIXED_MIN = {'Flight': 60, 'Train': 20, 'Ferry': 30, 'Drive': 0}
+TIME_CRUISE_SPEED = {'Flight': 800, 'Train': 150, 'Ferry': 40, 'Drive': 80}
 
-def get_best_travel_mode(attendee_hub, dest_hub, routes_df):
-    """
-    This is the core "AI" logic.
-    For this challenge, it's a sophisticated rule-based model.
-    """
-    distance = haversine(attendee_hub['lat'], attendee_hub['lon'], dest_hub['lat'], dest_hub['lon'])
-    
-    # 1. Check for Direct Flights (if both are airports)
-    if attendee_hub['type'] == 'Airport' and dest_hub['type'] == 'Airport':
-        has_direct_flight = routes_df[
-            (routes_df['src_iata'] == attendee_hub['id']) &
-            (routes_df['dst_iata'] == dest_hub['id'])
-        ].shape[0] > 0
+# --- Predictive Seasonality Model Data ---
+SEASONALITY_MULTIPLIER = {
+    1: 1.1,  # Jan
+    2: 1.0,  # Feb (Cheap)
+    3: 1.1,  # Mar
+    4: 1.2,  # Apr
+    5: 1.3,  # May
+    6: 1.5,  # Jun
+    7: 1.6,  # Jul (Peak)
+    8: 1.5,  # Aug
+    9: 1.2,  # Sep
+    10: 1.1, # Oct
+    11: 1.3, # Nov
+    12: 1.6  # Dec (Peak)
+}
+HOLIDAY_RANGES = [
+    ((20, 12), (5, 1)) # Dec 20th to Jan 5th
+]
+HOLIDAY_SURCHARGE_USD = 150 
+
+def is_holiday(travel_date):
+    """Checks if a date falls within any holiday range."""
+    for start, end in HOLIDAY_RANGES:
+        # --- FIX: Compare date objects, not datetime ---
+        start_date = date(travel_date.year, start[1], start[0])
+        end_date = date(travel_date.year, end[1], end[0])
         
-        if has_direct_flight:
-            mode = 'Flight'
-            # --- FIX: Rename time variable ---
-            travel_time = (distance / AVG_SPEED[mode]) * 60 + TRANSFER_TIME['Airport']
-            co2 = distance * CO2_PKM[mode]
-            cost = distance * COST_PKM[mode]
-            return mode, travel_time, co2, cost, distance
+        if start_date > end_date: 
+            if travel_date >= start_date or travel_date <= end_date:
+                return True
+        else: 
+            if start_date <= travel_date <= end_date:
+                return True
+    return False
+# --- END OF MODEL CONSTANTS ---
 
-    # 2. Check for Direct Train (if both are train stations)
+
+def get_best_travel_mode(attendee_hub, dest_hub, routes_df, travel_date):
+    distance = haversine(attendee_hub['lat'], attendee_hub['lon'], dest_hub['lat'], dest_hub['lon'])
+
+    if distance < 1: 
+        return "Stay", 0, 0, 0, 0, 0 # Added stops
+    
+    mode = 'Drive' 
+    travel_time = 0.0
+    co2 = 0.0
+    cost = 0.0
+    stops = 0
+    
+    travel_month = travel_date.month
+    season_multiplier = SEASONALITY_MULTIPLIER.get(travel_month, 1.0)
+    holiday_surcharge = HOLIDAY_SURCHARGE_USD if is_holiday(travel_date) else 0
+    
+    
+    if attendee_hub['type'] == 'Airport' and dest_hub['type'] == 'Airport':
+        direct_flight = routes_df[
+            (routes_df['src_iata'] == attendee_hub['id']) &
+            (routes_df['dst_iata'] == dest_hub['id']) &
+            (routes_df['stops'] == 0) 
+        ]
+        
+        if not direct_flight.empty:
+            mode = 'Flight (Direct)'
+            stops = 0
+            travel_time = TIME_FIXED_MIN['Flight'] + (distance / TIME_CRUISE_SPEED['Flight']) * 60 + TRANSFER_TIME['Airport']
+            co2 = distance * CO2_PKM['Flight']
+            base_cost = COST_BASE['Flight'] + (distance * COST_VAR_PKM['Flight'])
+            cost = (base_cost * season_multiplier) + holiday_surcharge
+            return mode, travel_time, co2, cost, distance, stops
+        else:
+            mode = 'Flight (1-stop)'
+            stops = 1
+            travel_time = TIME_FIXED_MIN['Flight'] + (distance / TIME_CRUISE_SPEED['Flight']) * 60 + TRANSFER_TIME['Airport'] + 180
+            co2 = distance * CO2_PKM['Flight']
+            base_cost = (COST_BASE['Flight'] + (distance * COST_VAR_PKM['Flight'])) * 1.20
+            cost = (base_cost * season_multiplier) + holiday_surcharge
+            return mode, travel_time, co2, cost, distance, stops
+
     if attendee_hub['type'] == 'Train Station' and dest_hub['type'] == 'Train Station':
         if distance < 800:
             mode = 'Train'
-            # --- FIX: Rename time variable ---
-            travel_time = (distance / AVG_SPEED[mode]) * 60 + TRANSFER_TIME['Train Station']
+            stops = 0
+            travel_time = TIME_FIXED_MIN[mode] + (distance / TIME_CRUISE_SPEED[mode]) * 60 + TRANSFER_TIME['Train Station']
             co2 = distance * CO2_PKM[mode]
-            cost = distance * COST_PKM[mode]
-            return mode, travel_time, co2, cost, distance
+            cost = COST_BASE[mode] + (distance * COST_VAR_PKM[mode])
+            return mode, travel_time, co2, cost, distance, stops
 
-    # 3. Check for Ferry (if both are ferry ports)
     if attendee_hub['type'] == 'Ferry Port' and dest_hub['type'] == 'Ferry Port':
         if distance < 500:
             mode = 'Ferry'
-            # --- FIX: Rename time variable ---
-            travel_time = (distance / AVG_SPEED[mode]) * 60 + TRANSFER_TIME['Ferry Port']
+            stops = 0
+            travel_time = TIME_FIXED_MIN[mode] + (distance / TIME_CRUISE_SPEED[mode]) * 60 + TRANSFER_TIME['Ferry Port']
             co2 = distance * CO2_PKM[mode]
-            cost = distance * COST_PKM[mode]
-            return mode, travel_time, co2, cost, distance
+            cost = COST_BASE[mode] + (distance * COST_VAR_PKM[mode])
+            return mode, travel_time, co2, cost, distance, stops
 
-    # 4. Fallback: "Drive"
+    # Fallback to driving
     mode = 'Drive'
-    # --- FIX: Rename time variable ---
-    travel_time = (distance / AVG_SPEED[mode]) * 60 
-    
+    stops = 0
+    travel_time = TIME_FIXED_MIN[mode] + (distance / TIME_CRUISE_SPEED[mode]) * 60 
     if dest_hub['type'] in TRANSFER_TIME:
-        # --- FIX: Rename time variable ---
         travel_time += TRANSFER_TIME[dest_hub['type']]
-        
     co2 = distance * CO2_PKM[mode]
-    cost = distance * COST_PKM[mode]
-    
-    # --- FIX: Rename time variable ---
-    return mode, travel_time, co2, cost, distance
+    cost = COST_BASE[mode] + (distance * COST_VAR_PKM[mode])
+    return mode, travel_time, co2, cost, distance, stops
 
 
-def run_analysis(attendee_codes, all_hubs, all_routes, weights):
+# --- "SMART" ARCHITECTURE ---
+# --- NEW: `attendee_hubs_df` is now an argument ---
+def run_slow_analysis(attendee_hubs_df, all_hubs, all_routes, analysis_sample_size, travel_date):
     """
-    Main analysis function.
-    Finds the top N meeting hubs based on weighted criteria.
+    This is the SLOW part. It runs once when the button is pressed.
+    It calculates distances and raw scores for all hubs.
     """
-    
-    # 1. Get attendee hub details
-    attendee_hubs = all_hubs[all_hubs['id'].isin(attendee_codes)].to_dict('records')
+    attendee_hubs = attendee_hubs_df.to_dict('records')
     if not attendee_hubs:
-        return pd.DataFrame(), {}
+        return pd.DataFrame()
         
-    # 2. Get all possible *destination* hubs
-    airport_hub_ids = set(all_routes['src_iata']).union(set(all_routes['dst_iata']))
-    train_hub_ids = set(all_hubs[all_hubs['type'] == 'Train Station']['id'])
-    ferry_hub_ids = set(all_hubs[all_hubs['type'] == 'Ferry Port']['id'])
+    potential_hubs = all_hubs.copy()
     
-    potential_hub_ids = airport_hub_ids.union(train_hub_ids).union(ferry_hub_ids)
+    # --- NEW: "Smart Sampling" (Geographic Centroid Filtering) ---
+    # 1. Calculate the geographic center of the group
+    centroid_lat = attendee_hubs_df['lat'].mean()
+    centroid_lon = attendee_hubs_df['lon'].mean()
     
-    potential_hub_ids = potential_hub_ids - set(attendee_codes)
+    # 2. Calculate distance from centroid for *all* hubs
+    potential_hubs['dist_from_centroid'] = potential_hubs.apply(
+        lambda row: haversine(centroid_lat, centroid_lon, row['lat'], row['lon']), 
+        axis=1
+    )
     
-    potential_hubs = all_hubs[all_hubs['id'].isin(potential_hub_ids)]
-    
-    if len(potential_hubs) > 2000:
-        potential_hubs = potential_hubs.sample(2000, random_state=42)
+    # 3. Filter to the N closest hubs (this is the smart sample)
+    if len(potential_hubs) > analysis_sample_size:
+        potential_hubs = potential_hubs.sort_values(by='dist_from_centroid').head(analysis_sample_size)
+    # --- End of Smart Sampling ---
 
     results = []
-    
-    # Check if potential_hubs is empty to avoid division by zero
     if potential_hubs.empty:
         print("No potential hubs found after filtering.")
-        return pd.DataFrame(), {}
+        return pd.DataFrame()
 
     progress_bar = st.progress(0, "Calculating Optimal Routes...")
     
-    # 3. Loop over each potential hub
+    total_hubs = len(potential_hubs)
     for i, dest_hub in enumerate(potential_hubs.to_dict('records')):
-        
-        hub_results = {
-            'id': dest_hub['id'],
-            'name': dest_hub['name'],
-            'city': dest_hub['city'],
-            'country': dest_hub['country'],
-            'type': dest_hub['type'],
-            'lat': dest_hub['lat'],
-            'lon': dest_hub['lon'],
-        }
-        
+        hub_results = {'id': dest_hub['id'], 'name': dest_hub['name'], 'city': dest_hub['city'],
+                       'country': dest_hub['country'], 'type': dest_hub['type'],
+                       'lat': dest_hub['lat'], 'lon': dest_hub['lon']}
         travel_details = []
         
-        # 4. Loop over each attendee for this hub
         for attendee in attendee_hubs:
-            # --- FIX: Use new `travel_time` variable ---
-            mode, travel_time, co2, cost, dist = get_best_travel_mode(attendee, dest_hub, all_routes)
-            travel_details.append({
-                'attendee': attendee['id'],
-                'mode': mode,
-                'time_min': travel_time, # --- FIX: Use new `travel_time` variable
-                'co2_kg': co2,
-                'cost_usd': cost,
-                'distance_km': dist
-            })
+            mode, travel_time, co2, cost, dist, stops = get_best_travel_mode(attendee, dest_hub, all_routes, travel_date)
+            travel_details.append({'attendee': attendee['id'], 'mode': mode, 'time_min': travel_time,
+                                   'co2_kg': co2, 'cost_usd': cost, 'distance_km': dist, 'stops': stops})
             
-        # 5. Calculate scores for this hub
         df_details = pd.DataFrame(travel_details)
         hub_results['avg_time'] = df_details['time_min'].mean()
         hub_results['total_co2'] = df_details['co2_kg'].sum()
         hub_results['avg_cost'] = df_details['cost_usd'].mean()
         hub_results['total_cost'] = df_details['cost_usd'].sum()
+        hub_results['total_distance'] = df_details['distance_km'].sum()
         hub_results['time_variance'] = df_details['time_min'].var()
-        
-        hub_results['hub_score'] = np.random.rand()
-        
+        hub_results['hub_score'] = dest_hub.get('route_count', 0)
+        hub_results['avg_stops'] = df_details['stops'].mean()
         results.append(hub_results)
         
-        if (i+1) % 50 == 0:
-            # Check len(potential_hubs) to avoid DivisionByZeroError
-            progress = (i + 1) / len(potential_hubs) if len(potential_hubs) > 0 else 1.0
-            progress_bar.progress(progress, f"Calculating Optimal Routes... ({i+1}/{len(potential_hubs)})")
+        if (i+1) % 25 == 0: 
+            progress = (i + 1) / total_hubs
+            progress_text = f"Analyzing {total_hubs} relevant hubs... ({i+1}/{total_hubs})"
+            progress_bar.progress(progress, text=progress_text)
 
-    # --- FIX: `time` variable is no longer shadowed, so `time.sleep` works ---
     progress_bar.progress(1.0, "Analysis complete!")
     time.sleep(1) 
     progress_bar.empty()
     
     if not results:
         print("No results found after analysis.")
-        return pd.DataFrame(), {}
+        return pd.DataFrame()
         
-    # 6. Normalize all scores (0-1, where 1 is *best*)
     df_results = pd.DataFrame(results)
-    # --- FIX: Handle divide by zero if max == min ---
+    
+    # Normalize all scores (0-1, where 1 is *best*)
     df_results['norm_time'] = 1 - (df_results['avg_time'] - df_results['avg_time'].min()) / (df_results['avg_time'].max() - df_results['avg_time'].min() + 1e-6)
     df_results['norm_co2'] = 1 - (df_results['total_co2'] - df_results['total_co2'].min()) / (df_results['total_co2'].max() - df_results['total_co2'].min() + 1e-6)
     df_results['norm_cost'] = 1 - (df_results['total_cost'] - df_results['total_cost'].min()) / (df_results['total_cost'].max() - df_results['total_cost'].min() + 1e-6)
     df_results['norm_fairness'] = 1 - (df_results['time_variance'] - df_results['time_variance'].min()) / (df_results['time_variance'].max() - df_results['time_variance'].min() + 1e-6)
-    df_results['norm_hub'] = (df_results['hub_score'] - df_results['hub_score'].min()) / (df_results['hub_score'].max() - df_results['hub_score'].min() + 1e-6)
+    df_results['norm_stops'] = 1 - (df_results['avg_stops'] - df_results['avg_stops'].min()) / (df_results['avg_stops'].max() - df_results['avg_stops'].min() + 1e-6)
+    
+    hub_max = df_results['hub_score'].max()
+    hub_min = df_results['hub_score'].min()
+    if (hub_max - hub_min) == 0:
+        df_results['norm_hub'] = 0.5 
+    else:
+        df_results['norm_hub'] = (df_results['hub_score'] - hub_min) / (hub_max - hub_min + 1e-6)
     
     df_results.fillna(1.0, inplace=True)
+    return df_results
+
+def run_fast_analysis(raw_results_df, weights):
+    """
+    This is the FAST part. It runs instantly when you move a slider.
+    It just applies weights to the pre-calculated scores.
+    """
+    if raw_results_df is None or raw_results_df.empty:
+        return pd.DataFrame()
+        
+    df = raw_results_df.copy()
     
-    # 7. Apply weights
-    df_results['final_score'] = (
-        df_results['norm_time'] * weights['time'] +
-        df_results['norm_co2'] * weights['co2'] +
-        df_results['norm_cost'] * weights['cost'] +
-        df_results['norm_fairness'] * weights['fairness'] +
-        df_results['norm_hub'] * weights['hub']
+    df['final_score'] = (
+        df['norm_time'] * weights['time'] +
+        df['norm_co2'] * weights['co2'] +
+        df['norm_cost'] * weights['cost'] +
+        df['norm_fairness'] * weights['fairness'] +
+        df['norm_hub'] * weights['hub'] +
+        df['norm_stops'] * weights['stops'] 
     )
     
-    # 8. Sort and return
-    df_results = df_results.sort_values(by='final_score', ascending=False)
-    
-    if df_results.empty:
-        print("Results empty after sorting.")
-        return pd.DataFrame(), {}
-    
-    top_winner_id = df_results.iloc[0]['id']
-    winner_details = {}
-    
-    top_hub_dict_row = all_hubs[all_hubs['id'] == top_winner_id]
-    if top_hub_dict_row.empty:
-        print(f"Error: Winner ID {top_winner_id} not found in all_hubs.")
-        return pd.DataFrame(), {}
-        
-    top_hub_dict = top_hub_dict_row.iloc[0].to_dict()
-    
+    return df.sort_values(by='final_score', ascending=False)
+
+def get_winner_details(winner_hub_dict, attendee_hubs, all_routes, travel_date):
+    """
+    This is also FAST. It just calculates the routes for the ONE winner.
+    """
     winner_travel_details = []
     for attendee in attendee_hubs:
-        # --- FIX: Use new `travel_time` variable ---
-        mode, travel_time, co2, cost, dist = get_best_travel_mode(attendee, top_hub_dict, all_routes)
-        winner_travel_details.append({
-            'attendee': attendee['id'],
-            'mode': mode,
-            'time_min': travel_time, # --- FIX: Use new `travel_time` variable
-            'co2_kg': co2,
-            'cost_usd': cost,
-            'distance_km': dist
-        })
-    winner_details['routes'] = winner_travel_details
-    winner_details['attendees'] = attendee_hubs
-    winner_details['hub'] = top_hub_dict
+        mode, travel_time, co2, cost, dist, stops = get_best_travel_mode(attendee, winner_hub_dict, all_routes, travel_date)
+        winner_travel_details.append({'attendee': attendee['id'], 'mode': mode, 'time_min': travel_time,
+                                      'co2_kg': co2, 'cost_usd': cost, 'distance_km': dist, 'stops': stops})
     
-    return df_results.head(10), winner_details
-
+    return {
+        'routes': winner_travel_details,
+        'attendees': attendee_hubs,
+        'hub': winner_hub_dict
+    }
 
 def create_winner_map(details):
-    """
-    Creates a Folium map showing the winner and all attendee routes.
-    """
     if not details:
         return None
-        
     hub_loc = [details['hub']['lat'], details['hub']['lon']]
-    
     m = folium.Map(location=hub_loc, zoom_start=4, tiles="cartodbdark_matter")
-
     folium.Marker(
         location=hub_loc,
         tooltip=f"WINNER: {details['hub']['name']} ({details['hub']['id']})",
         icon=folium.Icon(color='green', icon='trophy', prefix='fa')
     ).add_to(m)
-
     attendee_locs = []
     for i, route in enumerate(details['routes']):
         attendee = details['attendees'][i]
         att_loc = [attendee['lat'], attendee['lon']]
         attendee_locs.append(att_loc)
-        
         folium.Marker(
             location=att_loc,
             tooltip=f"Attendee: {attendee['id']}",
             icon=folium.Icon(color='blue', icon='user', prefix='fa')
         ).add_to(m)
-        
-        line_color = {
-            'Flight': '#E63946',
-            'Train': '#457B9D',
-            'Ferry': '#A8DADC',
-            'Drive': '#F1FAEE'
-        }.get(route['mode'], 'gray')
-        
+        line_color = {'Flight (Direct)': '#457B9D', 'Flight (1-stop)': '#A8DADC', 'Train': '#F1FAEE', 'Ferry': '#A8DADC', 'Drive': '#E63946'}.get(route['mode'], 'gray')
         folium.PolyLine(
             locations=[att_loc, hub_loc],
             color=line_color,
             weight=3,
             opacity=0.8,
-            tooltip=f"{route['mode']}: {route['distance_km']:.0f} km, {route['time_min']:.0f} min"
+            tooltip=f"{route['mode']}: {route['distance_km']:.0f} km, {route['time_min']:.0f} min, {route['stops']} stops"
         ).add_to(m)
-        
     all_locs = [hub_loc] + attendee_locs
     m.fit_bounds(all_locs, padding=(30, 30))
-
     return m
+
+# --- NEW AI FEATURE: Function to generate the prompt ---
+def generate_ai_prompt(winner, top_5_hubs, attendee_list, weights):
+    """Generates a text prompt for the Gemini API."""
+    
+    attendees_str = ", ".join(attendee_list)
+    winner_str = f"{winner['name']} ({winner['id']}) in {winner['city']}, {winner['country']}"
+    
+    top_hubs_str = "\n".join([
+        f"- {i+1}. {row['name']} (Score: {row['final_score']:.2f})" 
+        for i, row in top_5_hubs.iterrows()
+    ])
+    
+    weights_str = "\n".join([
+        f"- {name.replace('_', ' ').title()}: {pct*100:.0f}%" 
+        for name, pct in weights.items() if pct > 0
+    ])
+
+    prompt = f"""
+    You are a professional travel analyst for "Nexus Core". Your task is to write a concise, one-paragraph executive summary
+    for a meeting plan.
+    
+    Here is the data:
+    - ATTENDEES: {attendees_str}
+    - WINNING LOCATION: {winner_str}
+    - KEY METRICS FOR WINNER:
+      - Average Travel Time: {winner['avg_time']:.0f} minutes
+      - Average Stops: {winner['avg_stops']:.1f}
+      - Total Cost: ${winner['total_cost']:.0f} USD
+      - Total CO2: {winner['total_co2']:.0f} kg
+    - PRIORITIES (Weights used):
+    {weights_str}
+    - TOP 5 RANKED HUBS:
+    {top_hubs_str}
+    
+    Based on this data, write a one-paragraph summary. Start by clearly stating the winning location.
+    Then, briefly explain *why* it won based on the key metrics and the user's priorities (especially cost, time, and stops).
+    """
+    return prompt
+
+# --- NEW AI FEATURE: Function to call the Gemini API ---
+def call_gemini_api(prompt):
+    """
+    Calls the Gemini API with the provided prompt and returns the text response.
+    Uses synchronous 'requests' for simplicity in Streamlit.
+    """
+    api_key = ""  # This is handled by the environment, leave as ""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key={api_key}"
+    
+    headers = {'Content-Type': 'application/json'}
+    payload = {
+        "contents": [{
+            "parts": [{"text": prompt}]
+        }]
+    }
+    
+    try:
+        response = requests.post(url, headers=headers, data=json.dumps(payload), timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        text_response = result['candidates'][0]['content']['parts'][0]['text']
+        return text_response
+    
+    except requests.exceptions.RequestException as e:
+        print(f"Error calling Gemini API: {e}")
+        return f"Error: Could not connect to the AI service. {e}"
+    except (KeyError, IndexError, json.JSONDecodeError) as e:
+        print(f"Error parsing Gemini response: {e}")
+        return f"Error: Could not understand the AI's response. {e}"
 
 
 # === FRONTEND: STREAMLIT UI
-# === This is all the "app.py" code.
 # ===------------------------------------------------------------------===
 
+# --- NEW: Re-themed to Nexus Core ---
 st.set_page_config(
-    page_title="Global Nexus AI",
-    page_icon="✈️",
+    page_title="Nexus Core",
+    page_icon="⚡",
     layout="wide",
 )
+
+# --- Initialize session state ---
+if 'raw_results' not in st.session_state:
+    st.session_state.raw_results = None
+if 'winner_details' not in st.session_state:
+    st.session_state.winner_details = None
+if 'valid_attendees' not in st.session_state:
+    st.session_state.valid_attendees = []
+if 'ai_report' not in st.session_state: 
+    st.session_state.ai_report = None
 
 # --- Load The Cleaned Data ---
 DATA_PATH = "data"
@@ -610,113 +601,239 @@ ALL_ROUTES = None
 
 try:
     with st.spinner("Running Anti-MITM Data Pipeline... (This happens once)"):
-        ALL_HUBS, ALL_ROUTES = run_cleaning_pipeline(DATA_PATH)
+        ALL_HUBS, ALL_ROUTES = run_cleaning_pipeline_v2(DATA_PATH)
 except Exception as e:
     st.error(f"A fatal error occurred during data loading: {e}")
     st.error("Please check your data files in the `data` folder and restart.")
     st.stop()
 
-
 if ALL_HUBS is None or ALL_ROUTES is None or ALL_HUBS.empty:
     st.error("Application failed to load data. Please check file paths and restart.")
 else:
     # --- UI LAYOUT ---
-    st.title("🌍 Global Nexus AI")
-    st.markdown("Optimal Meeting Point Calculator (MITM Challenge Edition)")
+    
+    # --- NEW: Re-themed to Nexus Core ---
+    st.header("⚡ Nexus Core")
+    st.markdown("AI-Powered Optimal Meeting Point Calculator")
+    error_placeholder = st.empty()
 
-    # --- SIDEBAR FOR INPUTS ---
+    with st.expander("Analysis Options & Weights"):
+        st.subheader("2. Prioritization Weights")
+        st.markdown("*(Move sliders to instantly update results)*")
+        
+        col1, col2 = st.columns([2, 1])
+        with col1:
+            weights = {}
+            weights['time'] = st.slider("Time Efficiency (Lowest Avg. Time)", 0, 100, 30)
+            weights['stops'] = st.slider("Travel Convenience (Fewest Stops)", 0, 100, 20)
+            weights['cost'] = st.slider("Cost Effectiveness (Lowest Total Cost)", 0, 100, 20)
+            weights['co2'] = st.slider("Environmental Impact (Lowest CO2)", 0, 100, 10)
+            weights['fairness'] = st.slider("Fairness (Lowest Time Variance)", 0, 100, 10)
+            weights['hub'] = st.slider("Hub Attractiveness (Connectivity)", 0, 100, 10)
+            
+            total_weight = sum(weights.values())
+            if total_weight > 0:
+                weights = {k: v / total_weight for k, v in weights.items()}
+        
+        with col2:
+            st.subheader("How are scores calculated?")
+            st.markdown("""
+            - **Time Efficiency:** Based on the *average travel time*.
+            - **Travel Convenience:** Based on the *average number of stops*. (0=Direct, 1=Connection)
+            - **Cost Effectiveness:** Uses a *Predictive Seasonality Model* based on your travel date.
+            - **Environmental Impact:** Based on the *total combined CO₂ emissions*.
+            - **Fairness:** Based on the *variance* in travel time.
+            - **Hub Attractiveness:** Based on the *number of routes* at an airport.
+            """)
+        
+        st.subheader("3. Analysis Accuracy")
+        max_hubs = len(ALL_HUBS) 
+        default_sample_size = min(1000, max_hubs) 
+        
+        analysis_sample_size = st.slider(
+            "Analysis Accuracy (Hubs to check)", 
+            min_value=250, 
+            max_value=max_hubs, 
+            value=default_sample_size, 
+            step=250,
+            # --- NEW: Updated help text for smart sampling ---
+            help=f"Select how many of the *closest* {max_hubs:,} total hubs to analyze. More hubs = more accurate but slower."
+        )
+        
+        st.subheader("4. Date of Travel")
+        travel_date = st.date_input(
+            "Select the approximate date of your meeting:",
+            datetime.now().date(), # --- FIX: Use .date() to match is_holiday() ---
+            help="This will affect the cost calculation based on seasonality and holidays."
+        )
+
     with st.sidebar:
         st.header("1. Attendee Locations")
         attendee_input = st.text_area(
-            "Enter Attendee Start Codes (IATA, UIC, or Port ID), comma-separated:",
-            "LHR, CDG, JFK, SIN, SYD",
+            "Enter Attendee Start Codes (IATA, UIC, or Port ID), comma-separated or on new lines:",
+            "LHR, CDG, JFK",
             height=100,
+            help="You can separate codes with commas or new lines."
         )
         
-        st.header("2. Prioritization Weights")
-        weights = {}
-        weights['time'] = st.slider("Time Efficiency (Lowest Avg. Time)", 0, 100, 30)
-        weights['cost'] = st.slider("Cost Effectiveness (Lowest Total Cost)", 0, 100, 20)
-        weights['co2'] = st.slider("Environmental Impact (Lowest CO2)", 0, 100, 20)
-        weights['fairness'] = st.slider("Fairness (Lowest Time Variance)", 0, 100, 15)
-        weights['hub'] = st.slider("Hub Attractiveness (Connectivity)", 0, 100, 15)
-        
-        total_weight = sum(weights.values())
-        if total_weight > 0:
-            weights = {k: v / total_weight for k, v in weights.items()}
-        
-        st.header("3. Run Analysis")
-        analyze_button = st.button("Find Best Location", type="primary")
+        st.header("Run Analysis")
+        analyze_button = st.button("Find Best Location", type="primary", use_container_width=True)
+
 
     # --- MAIN AREA FOR RESULTS ---
     if analyze_button:
+        error_placeholder.empty()
+        st.session_state.ai_report = None
+        
         # 1. Validate attendee codes
-        attendee_codes_raw = [code.strip() for code in attendee_input.split(",")]
-        attendee_codes_raw = [code.upper() for code in attendee_codes_raw if code]
+        attendee_codes_raw = re.split(r'[,\n]+', attendee_input)
+        valid_attendees = [code.strip().upper() for code in attendee_codes_raw if code.strip()]
         
         all_hub_ids = set(ALL_HUBS['id'])
+        unknown_codes = [code for code in valid_attendees if code not in all_hub_ids]
+        valid_attendees = [code for code in valid_attendees if code in all_hub_ids]
         
-        valid_attendees = []
-        unknown_codes = []
-        for code in attendee_codes_raw:
-            if code in all_hub_ids:
-                valid_attendees.append(code)
-            else:
-                unknown_codes.append(code)
+        st.session_state.valid_attendees = valid_attendees
         
         if unknown_codes:
-            st.warning(f"Unknown codes: {', '.join(unknown_codes)}. Using valid entries only.")
+            error_placeholder.warning(f"Unknown codes: {', '.join(unknown_codes)}. Using valid entries only.")
         
         if not valid_attendees:
-            st.error("No valid attendee start locations provided.")
+            error_placeholder.error("No valid attendee start locations provided.")
+            st.session_state.raw_results = None 
         elif len(valid_attendees) < 2:
-            st.warning("Please enter at least two valid attendee locations.")
+            error_placeholder.warning("Please enter at least two valid attendee locations.")
+            st.session_state.raw_results = None
         else:
-            # 2. Run the analysis
+            # --- NEW: "Green box" feedback ---
+            error_placeholder.success(f"Found {len(valid_attendees)} valid hubs: {', '.join(valid_attendees)}. Starting analysis...")
             
-            # --- THIS IS THE FIX for Pylance error ---
-            # We use ALL_HUBS which is globally defined
-            st.toast(f"Analyzing {len(ALL_HUBS)} hubs for {len(valid_attendees)} attendees...")
+            if len(set(valid_attendees)) == 1:
+                st.toast("All attendees are at the same location!")
+                winner_hub = ALL_HUBS[ALL_HUBS['id'] == valid_attendees[0]].iloc[0]
+                
+                simple_results = {
+                    'id': winner_hub['id'], 'name': winner_hub['name'], 'city': winner_hub['city'],
+                    'type': winner_hub['type'], 'avg_time': 0, 'total_co2': 0, 'total_cost': 0, 
+                    'time_variance': 0, 'hub_score': winner_hub.get('route_count', 0), 
+                    'norm_time': 1, 'norm_co2': 1, 'norm_cost': 1, 'norm_fairness': 1, 'norm_hub': 1,
+                    'total_distance': 0, 'avg_stops': 0, 'norm_stops': 1
+                }
+                st.session_state.raw_results = pd.DataFrame([simple_results])
             
-            top_10_df, winner_details = run_analysis(
-                valid_attendees, 
-                ALL_HUBS, 
-                ALL_ROUTES, 
-                weights
+            else:
+                # 2. Run the SLOW analysis
+                st.toast(f"Analyzing {analysis_sample_size} hubs for {len(valid_attendees)} attendees...")
+                
+                # --- NEW: Pass attendee_hubs_df to slow analysis ---
+                attendee_hubs_df = ALL_HUBS[ALL_HUBS['id'].isin(valid_attendees)]
+                
+                raw_results_df = run_slow_analysis(
+                    attendee_hubs_df, ALL_HUBS, ALL_ROUTES, analysis_sample_size, travel_date 
+                )
+                
+                if raw_results_df.empty:
+                    error_placeholder.error("No suitable meeting locations found based on your criteria.")
+                    st.session_state.raw_results = None
+                else:
+                    st.session_state.raw_results = raw_results_df
+    
+    if st.session_state.raw_results is not None:
+        try:
+            # 1. Run the FAST analysis (apply weights)
+            weighted_df = run_fast_analysis(st.session_state.raw_results, weights)
+            
+            if weighted_df.empty:
+                st.error("No results to display. This might happen after an error.")
+                st.stop()
+                
+            winner = weighted_df.iloc[0]
+            
+            # 2. Get details for the *current* winner (also fast)
+            attendee_hubs = ALL_HUBS[ALL_HUBS['id'].isin(st.session_state.valid_attendees)].to_dict('records')
+            winner_hub_dict = ALL_HUBS[ALL_HUBS['id'] == winner['id']].iloc[0].to_dict()
+            winner_details = get_winner_details(winner_hub_dict, attendee_hubs, ALL_ROUTES, travel_date)
+            
+            # 3. Display Winner
+            st.header(f"🏆 Your Optimal Hub: {winner['name']} ({winner['id']})")
+            
+            col1, col2, col3, col4, col5 = st.columns(5)
+            with col1:
+                st.metric("Avg. Travel Time (min)", f"{winner['avg_time']:.0f}")
+            with col2:
+                st.metric("Avg. Stops", f"{winner['avg_stops']:.1f}")
+            with col3:
+                st.metric("Total Cost (USD)", f"${winner['total_cost']:.0f}")
+            with col4:
+                st.metric("Total CO₂ (kg)", f"{winner['total_co2']:.0f}")
+            with col5:
+                st.metric("Total Distance (km)", f"{winner['total_distance']:.0f}")
+            
+            # 4. Display Map
+            st.subheader("Travel Route Visualization")
+            winner_map = create_winner_map(winner_details)
+            st_folium(winner_map, width=None, height=500, returned_objects=[])
+
+            # 5. Display Top 10 List
+            st.subheader("Top Meeting Locations")
+            
+            sort_by = st.selectbox(
+                "Sort results by:",
+                ("Final Score (Best)", "Lowest Cost", "Lowest Time", "Lowest Avg. Stops", "Lowest CO2", "Best Fairness (Lowest Variance)", "Best Hub (Most Routes)", "Lowest Total Distance")
             )
             
-            if top_10_df.empty:
-                st.error("No suitable meeting locations found based on your criteria.")
-            else:
-                winner = top_10_df.iloc[0]
-                
-                # 3. Display Winner
-                st.header(f"🏆 Your Optimal Hub: {winner['name']} ({winner['id']})")
-                
-                col1, col2, col3 = st.columns(3)
-                with col1:
-                    st.metric("Avg. Travel Time (min)", f"{winner['avg_time']:.0f}")
-                with col2:
-                    st.metric("Total CO₂ (kg)", f"{winner['total_co2']:.0f}")
-                with col3:
-                    st.metric("Total Cost (USD)", f"{winner['total_cost']:.0f}")
-                
-                # 4. Display Map
-                st.subheader("Travel Route Visualization")
-                winner_map = create_winner_map(winner_details)
-                st_folium(winner_map, width=None, height=500, returned_objects=[])
+            sort_map = {
+                "Final Score (Best)": ("final_score", False),
+                "Lowest Cost": ("total_cost", True),
+                "Lowest Time": ("avg_time", True),
+                "Lowest Avg. Stops": ("avg_stops", True),
+                "Lowest CO2": ("total_co2", True),
+                "Best Fairness (Lowest Variance)": ("time_variance", True),
+                "Best Hub (Most Routes)": ("hub_score", False),
+                "Lowest Total Distance": ("total_distance", True)
+            }
+            
+            sort_col, ascending = sort_map[sort_by]
+            
+            display_df = weighted_df.sort_values(by=sort_col, ascending=ascending)
+            
+            st.dataframe(display_df[[
+                'final_score', 'id', 'name', 'city', 'type', 
+                'avg_time', 'avg_stops', 'total_cost', 'total_co2', 'time_variance', 'hub_score', 'total_distance'
+            ]].head(10), 
+            use_container_width=True,
+            hide_index=True 
+            )
+            
+            # 6. Display Winner Rationale
+            st.subheader("Detailed Itinerary for Winning Hub")
+            itinerary_df = pd.DataFrame(winner_details['routes'])
+            st.dataframe(itinerary_df[['attendee', 'mode', 'stops', 'time_min', 'cost_usd', 'co2_kg', 'distance_km']], use_container_width=True)
+            
+            # --- NEW AI FEATURE: AI Report Generator ---
+            st.subheader("🤖 AI-Powered Executive Summary")
+            
+            if st.button("Generate AI Summary", type="secondary"):
+                with st.spinner("AI is writing your report..."):
+                    try:
+                        ai_prompt = generate_ai_prompt(
+                            winner, 
+                            display_df.head(5), 
+                            st.session_state.valid_attendees,
+                            weights
+                        )
+                        report_text = call_gemini_api(ai_prompt)
+                        st.session_state.ai_report = report_text
+                    except Exception as e:
+                        st.session_state.ai_report = f"An error occurred while generating the report: {e}"
+            
+            if st.session_state.ai_report:
+                st.info(st.session_state.ai_report)
+            # --- END OF NEW AI FEATURE ---
 
-                # 5. Display Top 10 List
-                st.subheader("Top 10 Meeting Locations")
-                st.dataframe(top_10_df[[
-                    'id', 'name', 'city', 'type', 'final_score', 
-                    'avg_time', 'total_co2', 'total_cost', 'time_variance'
-                ]], use_container_width=True)
-                
-                # 6. Display Winner Rationale
-                st.subheader("Detailed Itinerary for Winning Hub")
-                st.dataframe(pd.DataFrame(winner_details['routes']), use_container_width=True)
+        except Exception as e:
+            st.error(f"An error occurred while displaying results: {e}. Please try again.")
+            st.session_state.raw_results = None
 
-    else:
-        st.info("Enter attendee locations and set your priorities in the sidebar, then click 'Find Best Location' to begin.")
-
+    elif not analyze_button:
+        st.info("Enter attendee locations in the sidebar, then click 'Find Best Location' to begin.")
